@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PixelFlow Commander</title>
+    <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://unpkg.com/framer-motion@10.16.4/dist/framer-motion.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <style>
+        * { box-sizing: border-box; cursor: url('https://cur.cursors-4u.net/games/gam-4/gam384.cur'), auto !important; }
+        :root {
+            --px-bg: #0d0d1a;
+            --px-panel: #1a1a2e;
+            --px-border: #44447a;
+            --px-accent: #00ffcc; /* 亮眼色 */
+            --px-text: #e0e0ff;
+            --px-gray: #4a4a6a;
+        }
+        body {
+            background-color: var(--px-bg);
+            color: var(--px-text);
+            font-family: 'Press Start 2P', cursive;
+            font-size: 10px;
+            image-rendering: pixelated;
+            margin: 0;
+        }
+        .pixel-border {
+            border: 4px solid var(--px-border);
+            box-shadow: 4px 4px 0px #000;
+        }
+        .pixel-btn {
+            background: var(--px-panel);
+            border: 3px solid var(--px-border);
+            padding: 8px;
+            box-shadow: 3px 3px 0px #000;
+            transition: all 0.1s;
+        }
+        .pixel-btn:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0px #000; }
+        .tab-active { color: var(--px-accent); border-bottom: 4px solid var(--px-accent); }
+        
+        /* 任務卡片樣式 */
+        .task-card { background: var(--px-panel); margin-bottom: 12px; padding: 10px; position: relative; }
+        .done-gray { filter: grayscale(1); opacity: 0.6; }
+        .done-stamp { 
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%) rotate(-15deg);
+            border: 3px solid #ff0055; color: #ff0055; padding: 4px; font-size: 12px; z-index: 10;
+        }
+
+        /* 時間流逝感：週視圖遮罩 */
+        .past-time { background: rgba(0, 0, 0, 0.4); pointer-events: none; }
+        .now-line { position: absolute; left: 0; right: 0; height: 3px; background: #ff0055; box-shadow: 0 0 10px #ff0055; z-index: 20; }
+
+        /* 進度條 */
+        .progress-container { height: 10px; background: #222; border: 2px solid var(--px-border); margin-top: 5px; }
+        .progress-fill { height: 100%; transition: width 0.3s; }
+
+        /* 隱藏滾動條但保持功能 */
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-thumb { background: var(--px-border); }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+        const { motion, AnimatePresence } = FramerMotion;
+
+        // --- 主程式 ---
+        const App = () => {
+            const [currentTab, setCurrentTab] = useState('tasks'); // tasks | calendar
+            const [tasks, setTasks] = useState(() => JSON.parse(localStorage.getItem('px_tasks')) || [
+                { id: 1, title: '物理作業 (範例)', deadline: '2026-04-28', status: 'todo' },
+                { id: 2, title: '寫代碼', deadline: '2026-04-26', status: 'doing' }
+            ]);
+            const [events, setEvents] = useState(() => JSON.parse(localStorage.getItem('px_events')) || [
+                { id: 101, title: '吉他班', date: '2026-04-26', start: '14:00', end: '16:00', color: '#cc44ff' }
+            ]);
+
+            useEffect(() => {
+                localStorage.setItem('px_tasks', JSON.stringify(tasks));
+                localStorage.setItem('px_events', JSON.stringify(events));
+            }, [tasks, events]);
+
+            // 計算剩餘天數與進度
+            const getTaskInfo = (deadline) => {
+                const diff = new Date(deadline) - new Date();
+                const days = Math.ceil(diff / (1000 * 60 * 60 * 24));
+                return { days, percent: Math.max(0, Math.min(100, (days / 7) * 100)) };
+            };
+
+            const addTask = () => {
+                const title = prompt("任務名稱？");
+                const dl = prompt("截止日期 (YYYY-MM-DD)？", "2026-04-30");
+                if(title && dl) setTasks([...tasks, { id: Date.now(), title, deadline: dl, status: 'todo' }]);
+            };
+
+            const addEvent = () => {
+                const title = prompt("活動名稱？");
+                const date = prompt("日期 (YYYY-MM-DD)？", "2026-04-26");
+                const start = prompt("開始時間 (HH:mm)？", "10:00");
+                const end = prompt("結束時間 (HH:mm)？", "12:00");
+                if(title && date) setEvents([...events, { id: Date.now(), title, date, start, end, color: '#00ffcc' }]);
+            };
+
+            // --- 視圖組件 ---
+            const TaskBoard = () => (
+                <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 p-4">
+                    {/* 明日活動預覽 */}
+                    <div className="lg:col-span-1">
+                        <h2 className="text-[#ffdd00] mb-4 text-[8px]">▼ 明日活動預覽</h2>
+                        <div className="pixel-border p-4 bg-[#12122a]">
+                            {events.filter(e => e.date === '2026-04-26').map(e => (
+                                <div key={e.id} className="mb-4 border-l-4 border-cyan-400 pl-2">
+                                    <div className="text-[7px]">{e.title}</div>
+                                    <div className="text-[6px] text-gray-400 mt-1">{e.start} - {e.end}</div>
+                                </div>
+                            ))}
+                        </div>
+                        <button onClick={addEvent} className="pixel-btn w-full mt-4 text-[7px] text-cyan-400">＋ 新增活動</button>
+                        <button onClick={addTask} className="pixel-btn w-full mt-2 text-[7px] text-yellow-400">＋ 新增任務</button>
+                    </div>
+
+                    {/* 看板 */}
+                    <div className="lg:col-span-3 grid grid-cols-1 md:grid-cols-3 gap-4">
+                        {['todo', 'doing', 'done'].map(status => (
+                            <div key={status} className={status === 'done' ? 'done-gray' : ''}>
+                                <h3 className="text-center mb-4 text-[8px] uppercase tracking-widest">
+                                    {status === 'todo' ? '未做' : status === 'doing' ? '在做' : '本週已完成'}
+                                </h3>
+                                <div className="min-h-[400px] pixel-border p-2 bg-[#0a0a1a]">
+                                    {tasks.filter(t => t.status === status).map(task => {
+                                        const { days, percent } = getTaskInfo(task.deadline);
+                                        return (
+                                            <div key={task.id} className="task-card pixel-border" onClick={() => {
+                                                const next = status === 'todo' ? 'doing' : status === 'doing' ? 'done' : 'todo';
+                                                setTasks(tasks.map(x => x.id === task.id ? {...x, status: next} : x));
+                                            }}>
+                                                {status === 'done' && <div className="done-stamp">FINISH</div>}
+                                                <div className="text-[7px] mb-2">{task.title}</div>
+                                                {status !== 'done' && days <= 7 && (
+                                                    <div>
+                                                        <div className="flex justify-between text-[6px] text-yellow-300">
+                                                            <span>⏰ {days}天剩餘</span>
+                                                            <span>PROGRESS</span>
+                                                        </div>
+                                                        <div className="progress-container">
+                                                            <div className="progress-fill" style={{ 
+                                                                width: `${100 - percent}%`, 
+                                                                backgroundColor: days < 2 ? '#ff0055' : '#00ffcc' 
+                                                            }}></div>
+                                                        </div>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            );
+
+            const CalendarView = () => (
+                <div className="p-4">
+                    <div className="flex justify-between mb-4">
+                        <span className="text-cyan-400">2026 APRIL</span>
+                        <div className="flex gap-4 text-[7px]">
+                            <span className="text-gray-500">MONTH</span>
+                            <span className="text-white border-b-2">WEEK</span>
+                            <span className="text-gray-500">DAY</span>
+                        </div>
+                    </div>
+                    {/* 週視圖模擬 */}
+                    <div className="pixel-border overflow-x-auto bg-[#12122a]">
+                        <div className="min-w-[800px]">
+                            <div className="grid grid-cols-8 border-b-4 border-[#44447a]">
+                                <div className="p-2 border-r-2 border-[#44447a]">TIME</div>
+                                {['SUN','MON','TUE','WED','THU','FRI','SAT'].map(d => (
+                                    <div key={d} className="p-2 text-center text-[7px] border-r-2 border-[#44447a]">{d}</div>
+                                ))}
+                            </div>
+                            <div className="relative h-[400px] overflow-y-auto">
+                                <div className="now-line" style={{ top: '150px' }}></div>
+                                <div className="past-time absolute top-0 left-0 right-0 h-[150px]"></div>
+                                {Array.from({length: 24}).map((_, i) => (
+                                    <div key={i} className="grid grid-cols-8 h-[60px] border-b border-[#333]">
+                                        <div className="text-[6px] p-1 text-gray-500">{i}:00</div>
+                                        {Array.from({length: 7}).map((_, j) => (
+                                            <div key={j} className="border-l border-[#333] relative">
+                                                {/* 這裡會根據數據渲染活動塊 */}
+                                                {i === 14 && j === 1 && (
+                                                    <div className="absolute inset-x-1 top-0 h-[120px] bg-purple-900 border-2 border-purple-500 p-1 text-[5px]">
+                                                        吉他班
+                                                    </div>
+                                                )}
+                                            </div>
+                                        ))}
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+
+            return (
+                <div className="max-w-6xl mx-auto min-h-screen">
+                    <nav className="flex justify-around bg-[#1a1a2e] p-6 mb-4 border-b-4 border-[#44447a]">
+                        <div onClick={() => setCurrentTab('tasks')} className={`cursor-pointer ${currentTab === 'tasks' ? 'tab-active' : ''}`}>COMMANDER (任務)</div>
+                        <div onClick={() => setCurrentTab('calendar')} className={`cursor-pointer ${currentTab === 'calendar' ? 'tab-active' : ''}`}>SCHEDULE (日曆)</div>
+                    </nav>
+                    <AnimatePresence mode="wait">
+                        <motion.div key={currentTab} initial={{opacity:0}} animate={{opacity:1}} exit={{opacity:0}}>
+                            {currentTab === 'tasks' ? <TaskBoard /> : <CalendarView />}
+                        </motion.div>
+                    </AnimatePresence>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
